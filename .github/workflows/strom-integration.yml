@@ -13,7 +13,7 @@ permissions:
 jobs:
   canary:
     name: Live provider canaries
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
@@ -36,7 +36,7 @@ jobs:
 
   mutation:
     name: Mutation testing (safety-critical modules)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
