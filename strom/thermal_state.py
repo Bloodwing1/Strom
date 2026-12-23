@@ -63,10 +63,15 @@ def _pulse_plan(
     return ActuationPlan(tuple(segments), seconds)
 
 
-def _within_comfort(house: House, exterior: float, plan: ActuationPlan) -> bool:
+def _within_comfort(
+    house: House, exterior: float, plan: ActuationPlan, *, check_upper: bool = True,
+) -> bool:
     estimate = copy.copy(house)
     lower = min(house.T_min, house.T_interior_init) - TEMPERATURE_TOL
-    upper = max(house.T_max, house.T_interior_init) + TEMPERATURE_TOL
+    upper = (
+        max(house.T_max, house.T_interior_init) + TEMPERATURE_TOL
+        if check_upper else math.inf
+    )
 
     def rate(state: tuple[float, float], output: float) -> float:
         return ((state[1] - state[0]) / house.R_interior + house.Q_heater * output) / (
@@ -99,8 +104,12 @@ def temperature_plan(
     target = min(house.T_max, max(house.T_min, target))
     if advance_temperature(house, exterior, seconds)[0] >= target - TEMPERATURE_TOL:
         off = _pulse_plan(0, seconds, 1)
-        if _within_comfort(house, exterior, off):
+        # Heating cannot correct a temperature that is already too high.
+        if _within_comfort(house, exterior, off, check_upper=False):
             return off
+    full = _pulse_plan(1, seconds, 1)
+    if plan_temperature(house, exterior, full)[0] < house.T_min:
+        return full
     maximum_pulses = max(1, int(seconds / MIN_PULSE_SECONDS))
     pulses = 1
     while True:
@@ -144,7 +153,7 @@ def restore_state(
         saved_at = pd.Timestamp(payload["saved_at"])
         interior, wall = float(payload["interior"]), float(payload["wall"])
         now = now if now is not None else pd.Timestamp.now(tz="UTC")
-        if saved_at.tz is None or saved_at > now or not all(
+        if saved_at.tz is None or not all(
             math.isfinite(value) for value in (interior, wall)
         ):
             raise ValueError("invalid temperatures or timestamp")
@@ -154,9 +163,12 @@ def restore_state(
             "and set the starting temperatures in house_config.json."
         ) from exc
     estimate = copy.copy(house)
+    estimate.is_estimate = True
     estimate.T_interior_init, estimate.T_wall_init = interior, wall
+    # A corrected system clock can place the save in the future.
+    idle_seconds = max(0.0, (now - saved_at).total_seconds())
     estimate.T_interior_init, estimate.T_wall_init = advance_temperature(
-        estimate, exterior, (now - saved_at).total_seconds()
+        estimate, exterior, idle_seconds
     )
     return estimate
 

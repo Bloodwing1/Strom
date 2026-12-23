@@ -28,6 +28,7 @@ from typing import Awaitable, Callable
 import pandas as pd
 
 from .control import (
+    COMMAND_TIMEOUT_SECONDS,
     MAX_ON_SECONDS_DEFAULT,
     ActuationPlan,
     ActuationSegment,
@@ -68,7 +69,7 @@ class ControllerDeps:
         fetch_data: callable ``() -> DataFrame`` with weather and prices.
         optimize: callable ``(df, house, mode) -> schedule DataFrame``.
         clock: deterministic-injectable time source for actuation.
-        max_on_seconds: independent watchdog limit.
+        max_on_seconds: longest continuous ON pulse a plan may contain.
     """
 
     discover: Callable[[PlugCredentials], Awaitable] = connect_plug
@@ -208,7 +209,13 @@ async def run_control_cycle(
             watchdog.start()
             if deps.state_path is not None:
                 # An interrupted ON interval cannot leave a reusable estimate.
-                deps.state_path.unlink(missing_ok=True)
+                try:
+                    deps.state_path.unlink(missing_ok=True)
+                except OSError as exc:
+                    raise ConfigurationError(
+                        f"Could not clear the temperature estimate in "
+                        f"{deps.state_path}; make its folder writable or remove it."
+                    ) from exc
             executed = await _execute(deps, dev, plan, watchdog)
             execution_finished = deps.clock.monotonic()
             execution_ended_on = getattr(dev, "is_on", None) is not False
@@ -241,9 +248,9 @@ async def run_control_cycle(
                     ),
                 )
             except OSError as exc:
-                raise ConfigurationError(
-                    "Could not save the temperature estimate for the next run."
-                ) from exc
+                logger.warning(
+                    "Could not save the temperature estimate for the next run: %s", exc,
+                )
         logger.info(
             "Device state after cycle: %s",
             "ON" if getattr(dev, "is_on", False) else "OFF",
@@ -267,9 +274,10 @@ def _first_interval_cost(schedule: pd.DataFrame) -> float | None:
 
 
 def _plan_cost(data: pd.DataFrame, schedule: pd.DataFrame, house: House, plan) -> float:
-    market = data.attrs.get("market_prices")
-    if market is None:
+    market_prices = data.attrs.get("market_prices")
+    if market_prices is None:
         return float(schedule["Price"].iloc[0]) * house.Q_heater * plan.total_on_seconds / 3600
+    market = pd.Series(market_prices)
     elapsed = 0.0
     cost = 0.0
     for segment in plan.segments:
@@ -282,7 +290,8 @@ def _plan_cost(data: pd.DataFrame, schedule: pd.DataFrame, house: House, plan) -
 
 
 def _make_watchdog(deps: ControllerDeps, dev) -> MaxOnWatchdog:
-    return MaxOnWatchdog(dev, max_on_seconds=deps.max_on_seconds,
+    # Leave a pulse of exactly max_on_seconds time to be verified OFF.
+    return MaxOnWatchdog(dev, max_on_seconds=deps.max_on_seconds + COMMAND_TIMEOUT_SECONDS,
                          clock=deps.clock)
 
 

@@ -233,5 +233,6 @@ def get_temp_price_df(
     )
     df = pd.concat([aligned_weather.rename(TEMPERATURE_COLUMN), aligned_price], axis=1)
     df.index.name = "Timestamp"
-    df.attrs["market_prices"] = market
+    # A dict, because pandas compares attrs with == when combining frames.
+    df.attrs["market_prices"] = market.to_dict()
     return df

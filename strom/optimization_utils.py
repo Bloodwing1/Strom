@@ -43,6 +43,10 @@ CONTROL_TOL = 1e-6
 TEMPERATURE_TOL = 1e-3
 DYNAMICS_TOL = 1e-4
 
+#: Cost [€] per °C and interval outside the comfort band. Large enough that
+#: electricity prices never make leaving the band worthwhile.
+DISCOMFORT_PENALTY = 1e4
+
 REQUIRED_COLUMNS = ("ExteriorTemperature", "Price")
 
 
@@ -80,7 +84,12 @@ class House:
         T_interior_init: Initial interior temperature [°C], within comfort.
         T_wall_init: Initial wall temperature [°C].
         P_base: Fixed grid tariff added to prices [€/kWh], >= 0.
+        is_estimate: True when the initial temperatures were modelled from an
+            earlier run. The comfort band may then be out of reach, and the
+            optimizer returns to it as fast as possible instead of failing.
     """
+
+    is_estimate = False
 
     def __init__(self,
                  C_air: float = 0.56,
@@ -320,8 +329,9 @@ def _check_solution(values: dict, house: House, Ad: np.ndarray,
             f"[{c.min():.6f}, {c.max():.6f}]."
         )
     interior = X[0, 1:]
-    if (interior < house.T_min - TEMPERATURE_TOL).any() or (
-            interior > house.T_max + TEMPERATURE_TOL).any():
+    if not house.is_estimate and (
+            (interior < house.T_min - TEMPERATURE_TOL).any()
+            or (interior > house.T_max + TEMPERATURE_TOL).any()):
         raise SolverError(
             "Interior temperature violates comfort bounds "
             f"[{house.T_min}, {house.T_max}] "
@@ -416,8 +426,9 @@ def find_heating_output(temp_price_df: pd.DataFrame,
             + Bd[:, 2] * T_exterior[t]
         )
 
-    constraints.append(T[0, 1:] >= house.T_min)
-    constraints.append(T[0, 1:] <= house.T_max)
+    if not house.is_estimate:
+        constraints.append(T[0, 1:] >= house.T_min)
+        constraints.append(T[0, 1:] <= house.T_max)
 
     # Cost definition shared by the objective and the returned 'Cost' column.
     obj_cost = cp.sum(cp.multiply(
@@ -430,16 +441,19 @@ def find_heating_output(temp_price_df: pd.DataFrame,
 
     tau = 0.01
     if heating_mode == "optimal":
-        objective = cp.Minimize(obj_cost)
+        goal = obj_cost
     elif heating_mode == "baseline":
-        objective = cp.Minimize((1 - tau) * obj_temp + tau * obj_cost)
+        goal = (1 - tau) * obj_temp + tau * obj_cost
     else:
         raise InvalidInputError(
             f"Invalid heating mode {heating_mode!r}; use 'optimal' or "
             "'baseline'."
         )
 
-    problem = cp.Problem(objective, constraints)
+    if house.is_estimate:
+        goal += DISCOMFORT_PENALTY * cp.sum(
+            cp.pos(house.T_min - T[0, 1:]) + cp.pos(T[0, 1:] - house.T_max))
+    problem = cp.Problem(cp.Minimize(goal), constraints)
     try:
         problem.solve(solver=cp.CLARABEL, verbose=verbose)
     except Exception as exc:  # solver-level crash (numerics, licensing, ...)

@@ -3,7 +3,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from strom.errors import ConfigurationError, InvalidScheduleError
+from strom.errors import ConfigurationError, InfeasibleProblemError, InvalidScheduleError
 from strom.optimization_utils import House, find_heating_output
 from strom.thermal_state import (
     advance_temperature, plan_temperature, restore_state, save_state, temperature_plan,
@@ -115,3 +115,78 @@ def test_unachievable_comfort_with_minimum_relay_pulse_is_rejected():
     house = House(T_interior_init=18., T_wall_init=18., T_max=18.02)
     with pytest.raises(InvalidScheduleError, match="No relay plan"):
         temperature_plan(house, 5., 18., 3600)
+
+
+def test_clock_correction_keeps_the_estimate_without_idle_cooling(tmp_path):
+    path = tmp_path / "thermal_state.json"
+    save_state(path, House(), "1.2.3.4", (19., 18.), now=NOW + pd.Timedelta(hours=1))
+    restored = restore_state(path, House(), "1.2.3.4", 5., now=NOW)
+    assert (restored.T_interior_init, restored.T_wall_init) == (19., 18.)
+
+
+@pytest.mark.parametrize("exterior", [0., 10.])
+def test_cold_house_heats_fully_until_comfort_is_reachable(tmp_path, exterior):
+    path = tmp_path / "thermal_state.json"
+    configured = House()
+    save_state(path, configured, "1.2.3.4", (18., 17.5), now=NOW - pd.Timedelta(hours=12))
+    interiors = []
+    for cycle in range(24):
+        now = NOW + pd.Timedelta(hours=cycle)
+        house = restore_state(path, configured, "1.2.3.4", exterior, now=now)
+        frame = pd.DataFrame(
+            {"ExteriorTemperature": exterior, "Price": .1},
+            index=pd.date_range(now, periods=24, freq="h"),
+        )
+        schedule = find_heating_output(frame, house, "optimal")
+        plan = temperature_plan(
+            house, exterior, schedule.InteriorTemperature.iloc[1], 3600,
+        )
+        temperatures = plan_temperature(house, exterior, plan)
+        if temperatures[0] < configured.T_min - .001:
+            assert plan.total_on_seconds == 3600
+        interiors.append(temperatures[0])
+        save_state(path, configured, "1.2.3.4", temperatures, now=now + pd.Timedelta(hours=1))
+    assert interiors[0] < configured.T_min
+    if exterior == 10.:
+        assert interiors[-1] == pytest.approx(configured.T_min, abs=.002)
+    else:
+        assert interiors[-1] > interiors[0]
+
+
+def test_estimate_that_cannot_hold_comfort_still_heats():
+    house = House(T_interior_init=18.015, T_wall_init=16.)
+    frame = pd.DataFrame(
+        {"ExteriorTemperature": -5., "Price": .1},
+        index=pd.date_range(NOW, periods=24, freq="h"),
+    )
+    with pytest.raises(InfeasibleProblemError):
+        find_heating_output(frame, house, "optimal")
+    house.is_estimate = True
+    schedule = find_heating_output(frame, house, "optimal")
+    plan = temperature_plan(house, -5., schedule.InteriorTemperature.iloc[1], 3600)
+    assert plan.total_on_seconds == 3600
+
+
+def test_overheated_house_stays_off_instead_of_failing(tmp_path):
+    path = tmp_path / "thermal_state.json"
+    save_state(path, House(), "1.2.3.4", (23.9, 23.9), now=NOW - pd.Timedelta(hours=12))
+    house = restore_state(path, House(), "1.2.3.4", 28., now=NOW)
+    assert house.T_interior_init > house.T_max
+    frame = pd.DataFrame(
+        {"ExteriorTemperature": 28., "Price": .1},
+        index=pd.date_range(NOW, periods=24, freq="h"),
+    )
+    schedule = find_heating_output(frame, house, "optimal")
+    plan = temperature_plan(house, 28., schedule.InteriorTemperature.iloc[1], 3600)
+    assert plan.total_on_seconds == 0
+
+
+def test_cooling_the_plug_cannot_provide_leaves_the_heater_off():
+    house = House(Q_cooling=2., T_interior_init=23.5, T_wall_init=24.)
+    frame = pd.DataFrame(
+        {"ExteriorTemperature": 32., "Price": .1},
+        index=pd.date_range(NOW, periods=24, freq="h"),
+    )
+    schedule = find_heating_output(frame, house, "optimal")
+    plan = temperature_plan(house, 32., schedule.InteriorTemperature.iloc[1], 3600)
+    assert plan.total_on_seconds == 0

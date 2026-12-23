@@ -283,6 +283,17 @@ class TestJoinAndHorizon:
         assert df.index[-1] + H <= now.floor("D") + 24 * H
         assert "Shortening" in caplog.text
 
+    def test_frames_from_different_days_can_be_combined(self):
+        first, second = (
+            get_temp_price_df(
+                weather_series(utc_range(day, 48)), price_series(utc_range(day, 48)),
+                now=pd.Timestamp(day, tz="UTC"),
+            )
+            for day in ("2025-01-01", "2025-01-02")
+        )
+        assert len(pd.concat([first, second])) == 48
+        assert len(first.join(second, rsuffix="_next")) == 24
+
     def test_get_temp_price_df_rejects_insufficient_published_intervals(self):
         now = pd.Timestamp("2025-01-01 13:20", tz="UTC")
         weather = weather_series(utc_range("2025-01-01 12:00", 30))

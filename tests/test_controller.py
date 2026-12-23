@@ -133,6 +133,68 @@ class TestHappyPath:
         assert starts[0] == 18.5
         assert starts[1] == pytest.approx(saved["interior"], abs=.001)
 
+    async def test_unwritable_state_does_not_fail_a_finished_cycle(
+        self, plug, clock, tmp_path, monkeypatch, caplog,
+    ):
+        import strom.controller as controller
+        from strom.optimization_utils import House
+
+        def refuse(*args):
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(controller, "save_state", refuse)
+        deps = make_deps(plug, clock)
+        deps.state_path = tmp_path / "thermal_state.json"
+        report = await run_control_cycle(deps, _creds(), House())
+        assert report.on_seconds > 0
+        assert plug.is_on is False
+        assert "read-only folder" in caplog.text
+
+    async def test_stale_state_that_cannot_be_cleared_prevents_heating(
+        self, plug, clock, tmp_path, monkeypatch,
+    ):
+        from pathlib import Path
+        from strom.errors import ConfigurationError
+        from strom.optimization_utils import House
+
+        def refuse(*args, **kwargs):
+            raise PermissionError("read-only folder")
+
+        monkeypatch.setattr(Path, "unlink", refuse)
+        deps = make_deps(plug, clock)
+        deps.state_path = tmp_path / "thermal_state.json"
+        with pytest.raises(ConfigurationError, match="Could not clear"):
+            await run_control_cycle(deps, _creds(), House())
+        assert "turn_on" not in plug.calls
+        assert plug.is_on is False
+
+    @pytest.mark.parametrize("overrun, tripped", [(5., False), (60., True)])
+    async def test_longest_allowed_pulse_has_time_to_verify_shutdown(
+        self, plug, overrun, tripped,
+    ):
+        import strom.controller as controller
+        from strom.control import SystemClock
+
+        class PollClock(SystemClock):
+            now = 0.
+
+            def monotonic(self):
+                return self.now
+
+            async def sleep(self, seconds):
+                await asyncio.sleep(0)
+
+        clock = PollClock()
+        deps = make_deps(plug, clock)
+        watchdog = controller._make_watchdog(deps, plug)
+        watchdog.notify_on()
+        clock.now = deps.max_on_seconds + overrun
+        watchdog.start()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await watchdog.stop()
+        assert watchdog.tripped is tripped
+
     async def test_full_cycle(self, plug, clock):
         deps = make_deps(plug, clock)
         await run_control_cycle(deps, _creds(), house=None)
