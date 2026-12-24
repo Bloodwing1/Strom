@@ -191,6 +191,14 @@ class TestPriceContract:
         assert len(client.calls) == 3
         assert "after 3 attempts" in str(info.value)
 
+    def test_nonstandard_server_error_is_retried(self):
+        client = FakeEntsoe(
+            exc=requests.HTTPError("599", response=FakeResponse(status=599)))
+        with pytest.raises(PriceProviderError, match="after 3 attempts"):
+            get_price_series("ES", client=client, max_attempts=3,
+                             sleep=lambda s: None)
+        assert len(client.calls) == 3
+
     def test_empty_series_rejected(self):
         client = FakeEntsoe(series=pd.Series(dtype=float))
         with pytest.raises(PriceProviderError, match="no price data"):

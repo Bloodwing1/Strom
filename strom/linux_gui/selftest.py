@@ -105,13 +105,14 @@ def _check_clarabel_solve() -> None:
     importlib.import_module("strom.optimization_utils")
 
     import cvxpy as cp
+    import numpy as np
 
     x = cp.Variable()
     problem = cp.Problem(cp.Minimize(cp.square(x - 2.0)), [x >= 0.0])
     problem.solve(solver=cp.CLARABEL)
     if problem.status != cp.OPTIMAL:
         raise AssertionError(f"solver status is {problem.status!r}, expected optimal")
-    if x.value is None or abs(x.value - 2.0) > 1e-6:
+    if x.value is None or abs(np.asarray(x.value, dtype=float) - 2.0) > 1e-6:
         raise AssertionError(f"solver returned x={x.value!r}, expected 2.0")
 
 

@@ -489,8 +489,9 @@ def find_heating_output(temp_price_df: pd.DataFrame,
 
     state_df['HeaterOutput'] = np.clip(values["HeaterOutput"], 0.0, 1.0)
     state_df['CoolingOutput'] = np.clip(values["CoolingOutput"], 0.0, 1.0)
-    state_df['InteriorTemperature'] = values["_T"][0, :-1]
-    state_df['WallTemperature'] = values["_T"][1, :-1]
+    temperatures = np.asarray(values["_T"], dtype=float)
+    state_df['InteriorTemperature'] = temperatures[0, :-1]
+    state_df['WallTemperature'] = temperatures[1, :-1]
     state_df['Cost'] = (
         state_df['Price'] * dt
         * (state_df['HeaterOutput'] * house.Q_heater

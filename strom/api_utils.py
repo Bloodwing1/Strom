@@ -43,9 +43,6 @@ PRICE_TIMEOUT_SECONDS = 30  # entsoe-py declares timeout as Optional[int]
 MAX_ATTEMPTS = 3
 BACKOFF_SECONDS = 2.0
 
-#: HTTP statuses considered transient (rate limiting / server trouble).
-RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
-
 
 def _is_transient_http(exc: Exception) -> bool:
     """True for failures where a bounded retry can plausibly help."""
@@ -53,7 +50,8 @@ def _is_transient_http(exc: Exception) -> bool:
         return True
     response = getattr(exc, "response", None)
     if response is not None:
-        return response.status_code in RETRYABLE_STATUS_CODES
+        # Any 5xx: ENTSO-E also answers with non-standard codes such as 599.
+        return response.status_code == 429 or response.status_code >= 500
     return False
 
 
