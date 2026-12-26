@@ -1,0 +1,33 @@
+# Dev and test tool pins for CI. Runtime pins live in
+# packaging/appimage/build-constraints.txt so CI tests what the AppImage ships.
+ast-serialize==0.13.1
+click==8.5.1
+coverage==7.18.0
+flake8==7.5.0
+iniconfig==2.3.1
+libcst==1.10.0
+librt==0.17.0
+linkify-it-py==2.2.3
+markdown-it-py==4.4.0
+mccabe==0.7.0
+mdit-py-plugins==0.8.0
+mdurl==0.1.2
+mutmut==3.10.0
+mypy==2.5.0
+mypy_extensions==1.2.0
+pathspec==1.1.1
+platformdirs==4.16.0
+pluggy==1.7.0
+pycodestyle==2.15.0
+pyflakes==4.1.0
+pygments==2.21.1
+pytest==9.2.0
+pytest-asyncio==1.5.0
+pytest-cov==7.1.0
+pytest-qt==4.5.0
+pytest-timeout==2.4.0
+pyyaml==6.0.5
+rich==15.0.0
+setproctitle==1.3.8
+textual==8.2.8
+types-requests==2.33.0.20261030
